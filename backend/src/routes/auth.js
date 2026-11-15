@@ -1,5 +1,5 @@
 const express = require('express');
-const bcrypt = require('bcrypt');
+const argon2 = require('argon2');
 const jwt = require('jsonwebtoken');
 const { findUserByEmail, findUserById, userToPublic } = require('../db');
 const { verifyToken, JWT_SECRET } = require('../middleware/auth');
@@ -16,7 +16,7 @@ function signAccessToken(user) {
 }
 
 // POST /api/auth/login — PUBLICZNY (bez verifyToken)
-router.post('/login', (req, res, next) => {
+router.post('/login', async (req, res, next) => {
   try {
     const { email, password } = req.body || {};
     if (!email || !password) {
@@ -24,7 +24,17 @@ router.post('/login', (req, res, next) => {
     }
 
     const row = findUserByEmail(String(email).trim().toLowerCase());
-    if (!row || !bcrypt.compareSync(String(password), row.password_hash)) {
+    if (!row) {
+      return res.status(401).json({ error: 'Nieprawidłowy e-mail lub hasło' });
+    }
+
+    let ok = false;
+    try {
+      ok = await argon2.verify(row.password_hash, String(password));
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
       return res.status(401).json({ error: 'Nieprawidłowy e-mail lub hasło' });
     }
 

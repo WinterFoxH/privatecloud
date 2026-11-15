@@ -4,7 +4,7 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
-const bcrypt = require('bcrypt');
+const argon2 = require('argon2');
 const { db } = require('../db');
 
 const router = express.Router();
@@ -35,7 +35,7 @@ function findShare(token) {
     .get(token);
 }
 
-function assertShareAccessible(row, password) {
+async function assertShareAccessible(row, password) {
   if (!row) {
     const err = new Error('Link nie istnieje');
     err.status = 404;
@@ -47,7 +47,15 @@ function assertShareAccessible(row, password) {
     throw err;
   }
   if (row.password_hash) {
-    if (!password || !bcrypt.compareSync(String(password), row.password_hash)) {
+    let ok = false;
+    if (password) {
+      try {
+        ok = await argon2.verify(row.password_hash, String(password));
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok) {
       const err = new Error('Wymagane prawidłowe hasło');
       err.status = 401;
       throw err;
@@ -85,11 +93,11 @@ router.get('/:token', (req, res, next) => {
 });
 
 // GET /s/:token/preview — podgląd inline (bez zwiększania licznika pobrań)
-router.get('/:token/preview', (req, res, next) => {
+router.get('/:token/preview', async (req, res, next) => {
   try {
     const row = findShare(req.params.token);
     const password = req.query.password || req.headers['x-share-password'];
-    assertShareAccessible(row, password);
+    await assertShareAccessible(row, password);
 
     const absolutePath = absoluteFilePath(row);
     if (!fs.existsSync(absolutePath)) {
@@ -133,11 +141,11 @@ router.get('/:token/preview', (req, res, next) => {
 });
 
 // GET /s/:token/download?password=
-router.get('/:token/download', (req, res, next) => {
+router.get('/:token/download', async (req, res, next) => {
   try {
     const row = findShare(req.params.token);
     const password = req.query.password || req.headers['x-share-password'];
-    assertShareAccessible(row, password);
+    await assertShareAccessible(row, password);
 
     const absolutePath = absoluteFilePath(row);
     if (!fs.existsSync(absolutePath)) {

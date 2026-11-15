@@ -3,9 +3,12 @@
  */
 const Database = require('better-sqlite3');
 const crypto = require('crypto');
-const bcrypt = require('bcrypt');
+const argon2 = require('argon2');
 const path = require('path');
 const fs = require('fs');
+
+/** Argon2id — domyślne timeCost/memoryCost z pakietu argon2 (OWASP-friendly). */
+const ARGON2_OPTS = { type: argon2.argon2id };
 
 const dbPath = process.env.DATABASE_PATH || path.join(__dirname, '../data/cloud.db');
 
@@ -117,7 +120,7 @@ function migrateLegacyFileOwnership() {
   console.log(`[db] Przypisano ${orphanCount} starych plików do ${jan.email}`);
 }
 
-function seedUsers() {
+async function seedUsers() {
   const count = db.prepare('SELECT COUNT(*) AS c FROM users').get().c;
   if (count > 0) return;
 
@@ -130,7 +133,7 @@ function seedUsers() {
   insert.run(
     crypto.randomUUID(),
     'jan@dom.local',
-    bcrypt.hashSync('demo1234', 10),
+    await argon2.hash('demo1234', ARGON2_OPTS),
     'Jan Kowalski',
     'user',
     now,
@@ -139,13 +142,13 @@ function seedUsers() {
   insert.run(
     crypto.randomUUID(),
     'admin@cloud.local',
-    bcrypt.hashSync('admin1234', 10),
+    await argon2.hash('admin1234', ARGON2_OPTS),
     'Admin Serwera',
     'admin',
     now,
   );
 
-  console.log('[db] Seed użytkowników demo: jan@dom.local / demo1234, admin@cloud.local / admin1234');
+  console.log('[db] Seed użytkowników demo (Argon2id): jan@dom.local / demo1234, admin@cloud.local / admin1234');
 }
 
 function findUserByEmail(email) {
@@ -235,4 +238,5 @@ module.exports = {
   findUserByEmail,
   findUserById,
   userToPublic,
+  ARGON2_OPTS,
 };

@@ -5,8 +5,8 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const bcrypt = require('bcrypt');
-const { db } = require('../db');
+const argon2 = require('argon2');
+const { db, ARGON2_OPTS } = require('../db');
 
 const router = express.Router();
 
@@ -49,7 +49,7 @@ router.get('/', (req, res, next) => {
 });
 
 // POST /api/shares — { fileId, password?, expiresInDays? }
-router.post('/', (req, res, next) => {
+router.post('/', async (req, res, next) => {
   try {
     const { fileId, password, expiresInDays } = req.body || {};
     if (!fileId) {
@@ -67,7 +67,9 @@ router.post('/', (req, res, next) => {
     const expires = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
     const id = crypto.randomUUID();
     const token = crypto.randomBytes(16).toString('hex');
-    const passwordHash = password ? bcrypt.hashSync(String(password), 10) : null;
+    const passwordHash = password
+      ? await argon2.hash(String(password), ARGON2_OPTS)
+      : null;
     const now = new Date().toISOString();
 
     db.prepare(`

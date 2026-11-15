@@ -7,6 +7,10 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const { initDb, seedUsers, seedDisks, seedSyncJobs } = require('./db');
+
+// Schemat SQLite przed trasami (np. migrateLegacyStorage w files.js).
+initDb();
+
 const filesRouter = require('./routes/files');
 const { verifyToken, requireAdmin } = require('./middleware/auth');
 const authRouter = require('./routes/auth');
@@ -31,10 +35,11 @@ const CORS_ORIGINS = (process.env.CORS_ORIGINS || DEFAULT_CORS_ORIGINS.join(',')
   .map((o) => o.trim())
   .filter(Boolean);
 
-initDb();
-seedUsers();
-seedDisks();
-seedSyncJobs();
+async function bootstrap() {
+  await seedUsers();
+  seedDisks();
+  seedSyncJobs();
+}
 
 const app = express();
 
@@ -83,8 +88,15 @@ app.use((err, req, res, next) => {
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`[server] PrivateCloud API działa na http://localhost:${PORT}`);
-  console.log(`[server] Health: http://localhost:${PORT}/health`);
-  startSyncWorker();
-});
+bootstrap()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`[server] PrivateCloud API działa na http://localhost:${PORT}`);
+      console.log(`[server] Health: http://localhost:${PORT}/health`);
+      startSyncWorker();
+    });
+  })
+  .catch((err) => {
+    console.error('[server] Nie udało się zainicjalizować bazy:', err);
+    process.exit(1);
+  });

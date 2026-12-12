@@ -1,5 +1,5 @@
 import { apiFetch } from './client';
-import type { DiskVolume } from '../types';
+import type { DiskVolume, StoragePoolStatus } from '../types';
 
 export interface ApiDisk {
   id: string;
@@ -15,10 +15,12 @@ export interface ApiDisk {
 interface ListDisksResponse {
   disks: ApiDisk[];
   total: number;
+  pool?: StoragePoolStatus;
 }
 
 interface DiskResponse {
   disk: ApiDisk;
+  pool?: StoragePoolStatus;
 }
 
 export function mapApiDisk(d: ApiDisk): DiskVolume {
@@ -32,9 +34,20 @@ export function mapApiDisk(d: ApiDisk): DiskVolume {
   };
 }
 
-export async function listDisks(): Promise<DiskVolume[]> {
+export async function listDisksWithPool(): Promise<{
+  disks: DiskVolume[];
+  pool: StoragePoolStatus | null;
+}> {
   const data = await apiFetch<ListDisksResponse>('/api/admin/disks');
-  return data.disks.map(mapApiDisk);
+  return {
+    disks: data.disks.map(mapApiDisk),
+    pool: data.pool ?? null,
+  };
+}
+
+export async function listDisks(): Promise<DiskVolume[]> {
+  const { disks } = await listDisksWithPool();
+  return disks;
 }
 
 export async function createDisk(input: {
@@ -52,12 +65,15 @@ export async function createDisk(input: {
 export async function updateDiskStatus(
   id: string,
   status: DiskVolume['status'],
-): Promise<DiskVolume> {
+): Promise<{ disk: DiskVolume; pool: StoragePoolStatus | null }> {
   const data = await apiFetch<DiskResponse>(`/api/admin/disks/${id}`, {
     method: 'PATCH',
     body: JSON.stringify({ status }),
   });
-  return mapApiDisk(data.disk);
+  return {
+    disk: mapApiDisk(data.disk),
+    pool: data.pool ?? null,
+  };
 }
 
 export async function detachDisk(id: string): Promise<void> {

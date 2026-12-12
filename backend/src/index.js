@@ -6,7 +6,8 @@ require('dotenv').config();
 
 const express = require('express');
 const cors = require('cors');
-const { initDb, seedUsers, seedDisks, seedSyncJobs } = require('./db');
+const { db, initDb, seedUsers, seedDisks } = require('./db');
+const { syncPoolFromDb, getPoolStatus } = require('./storagePool');
 
 // Schemat SQLite przed trasami (np. migrateLegacyStorage w files.js).
 initDb();
@@ -19,7 +20,8 @@ const { router: metricsRouter, trackConnection } = require('./routes/metrics');
 const sharesRouter = require('./routes/shares');
 const publicSharesRouter = require('./routes/publicShares');
 const mediaRouter = require('./routes/media');
-const { router: syncRouter, startSyncWorker } = require('./routes/sync');
+const { router: syncRouter } = require('./routes/sync');
+const aiRouter = require('./routes/ai');
 
 const PORT = process.env.PORT || 3000;
 
@@ -38,7 +40,14 @@ const CORS_ORIGINS = (process.env.CORS_ORIGINS || DEFAULT_CORS_ORIGINS.join(',')
 async function bootstrap() {
   await seedUsers();
   seedDisks();
-  seedSyncJobs();
+  const poolResult = syncPoolFromDb(db);
+  const status = getPoolStatus(db);
+  console.log(
+    `[storagePool] Tryb puli: ${status.mode} (mounted=${status.mounted}, root=${status.activeStorageRoot}, branches=${status.branches.length})`,
+  );
+  if (poolResult.error) {
+    console.warn(`[storagePool] Uwaga inicjalizacji MergerFS: ${poolResult.error}`);
+  }
 }
 
 const app = express();
@@ -62,6 +71,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/files', verifyToken, filesRouter);
 app.use('/api/shares', verifyToken, sharesRouter);
 app.use('/api/sync', verifyToken, syncRouter);
+app.use('/api/ai', verifyToken, aiRouter);
 app.use('/api/admin/disks', verifyToken, requireAdmin, disksRouter);
 app.use('/api/admin/metrics', verifyToken, requireAdmin, metricsRouter);
 
@@ -82,6 +92,7 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
   console.error('[error]', err);
   res.status(err.status || 500).json({
     error: err.message || 'Wewnętrzny błąd serwera',
@@ -90,10 +101,9 @@ app.use((err, req, res, next) => {
 
 bootstrap()
   .then(() => {
-    app.listen(PORT, () => {
+    app.listen(PORT, process.env.BIND_ADDRESS, () => {
       console.log(`[server] PrivateCloud API działa na http://localhost:${PORT}`);
       console.log(`[server] Health: http://localhost:${PORT}/health`);
-      startSyncWorker();
     });
   })
   .catch((err) => {

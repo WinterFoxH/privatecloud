@@ -35,24 +35,19 @@ export async function listSyncJobs(): Promise<SyncJob[]> {
   return data.jobs.map(mapApiJob);
 }
 
-export async function createSyncJob(input?: {
-  device?: string;
-  filesQueued?: number;
-}): Promise<SyncJob> {
-  const data = await apiFetch<JobResponse>('/api/sync/jobs', {
-    method: 'POST',
-    body: JSON.stringify(input || {}),
-  });
-  return mapApiJob(data.job);
-}
-
 export async function updateSyncJobStatus(
   id: string,
-  status: 'paused' | 'running' | 'idle',
+  status: SyncJob['status'],
 ): Promise<SyncJob> {
   const data = await apiFetch<JobResponse>(`/api/sync/jobs/${id}`, {
     method: 'PATCH',
     body: JSON.stringify({ status }),
   });
   return mapApiJob(data.job);
+}
+
+export async function deleteSyncJob(id: string): Promise<void> {
+  await apiFetch<{ deleted: boolean; id: string }>(`/api/sync/jobs/${id}`, {
+    method: 'DELETE',
+  });
 }

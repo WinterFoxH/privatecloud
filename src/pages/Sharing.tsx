@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Copy, FileText, KeyRound, Link2, Plus, Timer, Trash2 } from 'lucide-react';
 import { createShare, deleteShare, listShares } from '../api/sharesApi';
 import { listFiles } from '../api/filesApi';
@@ -6,26 +7,36 @@ import { ApiError } from '../api/client';
 import type { CloudFile, ShareLink } from '../types';
 
 export function Sharing() {
+  const [searchParams] = useSearchParams();
+  const preselectedFileId = searchParams.get('fileId') || '';
+
   const [shares, setShares] = useState<ShareLink[]>([]);
   const [files, setFiles] = useState<CloudFile[]>([]);
-  const [fileId, setFileId] = useState('');
+  const [fileId, setFileId] = useState(preselectedFileId);
   const [password, setPassword] = useState('');
   const [expiresInDays, setExpiresInDays] = useState(7);
   const [copied, setCopied] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
-  const reload = useCallback(async () => {
-    const [shareList, fileList] = await Promise.all([listShares(), listFiles()]);
-    setShares(shareList);
-    setFiles(fileList);
-    setFileId((current) => current || fileList[0]?.id || '');
-  }, []);
+  const reload = useCallback(() =>
+    Promise.all([listShares(), listFiles()]).then(([shareList, fileList]) => {
+      setShares(shareList);
+      setFiles(fileList);
+      setFileId((current) => {
+        if (current && fileList.some((f) => f.id === current)) return current;
+        if (preselectedFileId && fileList.some((f) => f.id === preselectedFileId)) return preselectedFileId;
+        return fileList[0]?.id || '';
+      });
+    }), [preselectedFileId]);
 
   useEffect(() => {
-    void reload().catch((e) => {
-      setError(e instanceof ApiError ? e.message : 'Błąd ładowania');
-    });
+    void reload()
+      .catch((e) => {
+        setError(e instanceof ApiError ? e.message : 'Błąd ładowania');
+      })
+      .finally(() => setLoading(false));
   }, [reload]);
 
   const copyLink = (id: string, url: string) => {
@@ -73,7 +84,7 @@ export function Sharing() {
       <div className="page-header">
         <div>
           <h2>Udostępnianie linkami</h2>
-          <p className="subtitle">UC-SHR — linki publiczne z hasłem i TTL</p>
+          <p className="subtitle">Tworzenie linków publicznych z opcjonalnym hasłem i czasem wygaśnięcia</p>
         </div>
         <button
           type="button"
@@ -136,7 +147,17 @@ export function Sharing() {
       </div>
 
       <div className="card table-card">
-        {shares.length === 0 ? (
+        {loading ? (
+          <div className="skeleton-table" aria-label="Ładowanie linków">
+            {[0, 1, 2].map((row) => (
+              <div key={row} className="skeleton-row">
+                <div className="skeleton skeleton-name" />
+                <div className="skeleton skeleton-cell" />
+                <div className="skeleton skeleton-pill" />
+              </div>
+            ))}
+          </div>
+        ) : shares.length === 0 ? (
           <p className="empty-hint">Brak linków — wybierz plik powyżej i utwórz pierwszy.</p>
         ) : (
           <table>
@@ -189,8 +210,9 @@ export function Sharing() {
       <div className="card info-card">
         <Link2 size={20} />
         <p>
-          Tokeny w SQLite z datą wygaśnięcia. Publiczna strona: <code>/s/:token</code>, pobieranie przez
-          API <code>/api/s/:token/download</code>.
+          Udostępnione linki działają pod adresem <code>/s/:token</code>, a pobieranie odbywa się
+          przez <code>/api/s/:token/download</code>. Linki wygasają automatycznie po upływie
+          wybranego czasu (TTL).
         </p>
       </div>
     </div>

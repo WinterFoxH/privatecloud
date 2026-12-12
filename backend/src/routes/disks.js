@@ -1,17 +1,20 @@
 /**
- * Pula dyskowa — Faza 5a (symulacja, bez MergerFS).
+ * Pula dyskowa — Faza 5a/5b (katalogi + dynamiczne montowanie MergerFS w Docker).
  */
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { db } = require('../db');
+const {
+  getDisksRoot,
+  getPoolStatus,
+  syncPoolFromDb,
+} = require('../storagePool');
 
 const router = express.Router();
 
-const DISKS_ROOT = path.resolve(
-  process.env.DISKS_ROOT || path.join(__dirname, '../../../storage/disks'),
-);
+const DISKS_ROOT = getDisksRoot();
 
 if (!fs.existsSync(DISKS_ROOT)) {
   fs.mkdirSync(DISKS_ROOT, { recursive: true });
@@ -30,15 +33,19 @@ function dirUsedBytes(dirPath) {
   let total = 0;
   for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
     const full = path.join(dirPath, entry.name);
-    if (entry.isDirectory()) total += dirUsedBytes(full);
-    else total += fs.statSync(full).size;
+    try {
+      if (entry.isDirectory()) total += dirUsedBytes(full);
+      else if (entry.isFile()) total += fs.statSync(full).size;
+    } catch {
+      // ignoruj znikające / niedostępne wpisy
+    }
   }
   return total;
 }
 
 function absoluteMount(mountPath) {
   const resolved = path.resolve(DISKS_ROOT, mountPath);
-  if (!resolved.startsWith(DISKS_ROOT)) {
+  if (resolved !== DISKS_ROOT && !resolved.startsWith(`${DISKS_ROOT}${path.sep}`)) {
     const err = new Error('Nieprawidłowa ścieżka montowania');
     err.status = 400;
     throw err;
@@ -72,7 +79,11 @@ router.get('/', (req, res, next) => {
     const rows = db
       .prepare(`SELECT * FROM disks WHERE status != 'offline' ORDER BY added_at ASC`)
       .all();
-    res.json({ disks: rows.map(rowToJson), total: rows.length });
+    res.json({
+      disks: rows.map(rowToJson),
+      total: rows.length,
+      pool: getPoolStatus(db),
+    });
   } catch (err) {
     next(err);
   }
@@ -104,8 +115,10 @@ router.post('/', (req, res, next) => {
       VALUES (?, ?, ?, ?, ?, 0, 'pending', ?)
     `).run(id, label.trim(), iface, mountPath, gbToBytes(cap), now);
 
+    syncPoolFromDb(db);
+
     const row = db.prepare('SELECT * FROM disks WHERE id = ?').get(id);
-    res.status(201).json({ disk: rowToJson(row) });
+    res.status(201).json({ disk: rowToJson(row), pool: getPoolStatus(db) });
   } catch (err) {
     next(err);
   }
@@ -123,8 +136,10 @@ router.patch('/:id', (req, res, next) => {
     }
 
     db.prepare('UPDATE disks SET status = ? WHERE id = ?').run(status, row.id);
+    syncPoolFromDb(db);
+
     const updated = db.prepare('SELECT * FROM disks WHERE id = ?').get(row.id);
-    res.json({ disk: rowToJson(updated) });
+    res.json({ disk: rowToJson(updated), pool: getPoolStatus(db) });
   } catch (err) {
     next(err);
   }
@@ -137,7 +152,9 @@ router.delete('/:id', (req, res, next) => {
     if (!row) return res.status(404).json({ error: 'Dysk nie znaleziony' });
 
     db.prepare(`UPDATE disks SET status = 'offline' WHERE id = ?`).run(row.id);
-    res.json({ message: 'Dysk odpięty (soft)', id: row.id });
+    syncPoolFromDb(db);
+
+    res.json({ message: 'Dysk odpięty (soft)', id: row.id, pool: getPoolStatus(db) });
   } catch (err) {
     next(err);
   }

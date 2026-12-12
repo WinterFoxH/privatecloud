@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Play } from 'lucide-react';
 import { listMedia, mediaStreamUrl } from '../api/mediaApi';
 import { ApiError } from '../api/client';
@@ -17,42 +17,55 @@ export function Media() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const reload = useCallback(async () => {
-    const media = await listMedia();
-    setItems(media);
-    setSelected((prev) => {
-      if (prev && media.some((m) => m.id === prev.id)) return prev;
-      return media.find((m) => m.type === 'video') || media[0] || null;
-    });
-  }, []);
-
   useEffect(() => {
-    void reload()
+    void listMedia()
+      .then((media) => {
+        setItems(media);
+        setSelected((prev) => {
+          if (prev && media.some((m) => m.id === prev.id)) return prev;
+          return media.find((m) => m.type === 'video') || media[0] || null;
+        });
+      })
       .catch((e) => setError(e instanceof ApiError ? e.message : 'Błąd multimediów'))
       .finally(() => setLoading(false));
-  }, [reload]);
+  }, []);
 
   return (
     <div className="page">
       <div className="page-header">
         <div>
           <h2>Przeglądarka multimediów</h2>
-          <p className="subtitle">UC-MEDIA — obrazy i wideo z Twojego storage (stream Range)</p>
+          <p className="subtitle">Galeria obrazów i strumieniowanie wideo bezpośrednio z Twojej chmury</p>
         </div>
       </div>
 
-      {error && <p style={{ color: 'var(--danger, #c0392b)' }}>{error}</p>}
-      {loading && <p>Ładowanie…</p>}
+      {error && <p className="form-error">{error}</p>}
+      {loading && (
+        <div className="media-grid" aria-label="Ładowanie multimediów">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="media-card">
+              <div className="skeleton skeleton-thumb" />
+              <div className="media-info">
+                <div className="skeleton skeleton-name" />
+                <div className="skeleton skeleton-pill" />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {!loading && items.length === 0 && (
-        <p className="subtitle">Brak obrazów/wideo — wgraj pliki na stronie Pliki.</p>
+        <div className="card empty-state">
+          <h3>Brak multimediów</h3>
+          <p className="subtitle">Wgraj obrazy lub filmy na stronie Pliki, aby zobaczyć je w galerii.</p>
+        </div>
       )}
 
       <div className="media-grid">
         {items.map((item, i) => (
           <article
             key={item.id}
-            className="media-card"
+            className={`media-card ${selected?.id === item.id ? 'selected' : ''}`}
             role="button"
             tabIndex={0}
             onClick={() => setSelected(item)}

@@ -2,17 +2,19 @@ import { useCallback, useEffect, useState } from 'react';
 import { Activity, Cpu, MemoryStick, Users } from 'lucide-react';
 import { fetchAdminMetrics } from '../../api/adminMetricsApi';
 import { ApiError } from '../../api/client';
-import type { DiskVolume, SystemMetrics } from '../../types';
+import type { DiskVolume, StoragePoolStatus, SystemMetrics } from '../../types';
 
 export function Dashboard() {
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [disks, setDisks] = useState<DiskVolume[]>([]);
+  const [pool, setPool] = useState<StoragePoolStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     const data = await fetchAdminMetrics();
     setMetrics(data.metrics);
     setDisks(data.disks);
+    setPool(data.pool);
   }, []);
 
   useEffect(() => {
@@ -44,13 +46,22 @@ export function Dashboard() {
       <div className="page-header">
         <div>
           <h2>Dashboard stanu systemu</h2>
-          <p className="subtitle">UC-DASH — metryki hosta (polling co 3 s) + pula dysków</p>
+          <p className="subtitle">Monitorowanie zasobów serwera i wykorzystania puli dyskowej</p>
         </div>
       </div>
 
-      {error && <p style={{ color: 'var(--danger, #c0392b)' }}>{error}</p>}
+      {error && <p className="form-error">{error}</p>}
 
-      {metrics && (
+      {!metrics ? (
+        <div className="stats-grid" aria-label="Ładowanie metryk">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="stat-card">
+              <div className="skeleton skeleton-cell" />
+              <div className="skeleton skeleton-name" />
+            </div>
+          ))}
+        </div>
+      ) : (
         <div className="stats-grid">
           <div className="stat-card">
             <Cpu size={24} />
@@ -99,7 +110,14 @@ export function Dashboard() {
       )}
 
       <div className="card">
-        <h3>Pula logiczna — wykorzystanie</h3>
+        <div className="pool-status-header">
+          <h3>Pula logiczna — wykorzystanie</h3>
+          {pool && (
+            <span className={`badge ${pool.mounted ? 'success' : 'info'}`}>
+              {pool.mounted ? 'Pula MergerFS aktywna' : 'Magazyn lokalny'}
+            </span>
+          )}
+        </div>
         <div className="pool-summary">
           <div className="progress-bar large">
             <div className="progress-fill" style={{ width: `${usagePercent}%` }} />
@@ -108,6 +126,29 @@ export function Dashboard() {
             {totalUsed} GB / {totalCapacity} GB ({usagePercent}%)
           </p>
         </div>
+
+        {pool && (
+          <div className="pool-meta-grid" style={{ marginBottom: '1.25rem' }}>
+            <div>
+              <span className="subtitle">Punkt montowania</span>
+              <p className="mono">{pool.mountPoint || '—'}</p>
+            </div>
+            <div>
+              <span className="subtitle">Aktywne gałęzie ({pool.branches.length})</span>
+              <p className="mono">
+                {pool.branches.length > 0 ? pool.branches.join(', ') : 'Brak'}
+              </p>
+            </div>
+            {pool.statfs && (
+              <div>
+                <span className="subtitle">System plików (statfs)</span>
+                <p className="mono">
+                  {pool.statfs.usedGb} / {pool.statfs.totalGb} GB · wolne {pool.statfs.freeGb} GB
+                </p>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="disk-bars">
           {disks.length === 0 && <p className="subtitle">Brak aktywnych dysków w puli</p>}

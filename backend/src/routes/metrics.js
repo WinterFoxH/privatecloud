@@ -4,6 +4,7 @@
 const express = require('express');
 const os = require('os');
 const { db } = require('../db');
+const { getPoolStatus } = require('../storagePool');
 
 const router = express.Router();
 
@@ -60,6 +61,8 @@ router.get('/', (req, res) => {
     // tabela disks może nie istnieć w starych bazach
   }
 
+  const poolStatus = getPoolStatus(db);
+
   res.json({
     metrics: {
       cpuPercent: cpuPercent(),
@@ -68,7 +71,16 @@ router.get('/', (req, res) => {
       uptime: formatUptime(os.uptime()),
       activeConnections,
     },
-    pool: diskSummary,
+    pool: {
+      ...diskSummary,
+      mode: poolStatus.mode,
+      mounted: poolStatus.mounted,
+      mountPoint: poolStatus.mountPoint,
+      activeStorageRoot: poolStatus.activeStorageRoot,
+      branches: poolStatus.branches,
+      statfs: poolStatus.statfs,
+      lastError: poolStatus.lastError,
+    },
   });
 });
 

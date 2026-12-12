@@ -9,6 +9,14 @@ services:
       dockerfile: Dockerfile
     container_name: privatecloud-backend
     restart: unless-stopped
+    devices:
+      - "/dev/fuse:/dev/fuse"
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - "apparmor:unconfined"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       PORT: "3000"
       DATABASE_PATH: /data/db/cloud.db
@@ -16,9 +24,17 @@ services:
       JWT_SECRET: ${JWT_SECRET:-change-me-in-docker-min-32-characters}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-24h}
       DISKS_ROOT: /data/disks
+      MERGERFS_ENABLED: ${MERGERFS_ENABLED:-true}
+      MERGERFS_MOUNT: ${MERGERFS_MOUNT:-/data/pool}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
       # Origins allowed when API is hit directly (nginx same-origin needs no CORS)
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://localhost,http://localhost:5173}
+      # Opcjonalny lokalny Asystent AI (domyślnie łączy się z Ollamą na hoście, np. GPU; dla kontenera ustaw AI_BASE_URL=http://ollama:11434)
+      AI_PROVIDER: ${AI_PROVIDER:-ollama}
+      AI_BASE_URL: ${AI_BASE_URL:-http://host.docker.internal:11434}
+      AI_VISION_MODEL: ${AI_VISION_MODEL:-moondream}
+      AI_CHAT_MODEL: ${AI_CHAT_MODEL:-qwen2.5:1.5b}
+      AI_TIMEOUT_MS: ${AI_TIMEOUT_MS:-30000}
     volumes:
       - ./backend/data:/data/db
       - ./storage/data:/data/storage
@@ -47,4 +63,16 @@ services:
       backend:
         condition: service_healthy
 
-# Redis pominięty w Fazie 4 — dodamy w Fazie 6 (kolejka sync / worker)
+  # Opcjonalny lokalny silnik LLM (uruchom: docker compose --profile ai up -d)
+  ollama:
+    image: ollama/ollama:latest
+    container_name: privatecloud-ollama
+    profiles: ["ai"]
+    restart: unless-stopped
+    ports:
+      - "${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+volumes:
+  ollama_data:

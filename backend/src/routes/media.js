@@ -7,12 +7,17 @@ const fs = require('fs');
 const jwt = require('jsonwebtoken');
 const { db } = require('../db');
 const { JWT_SECRET } = require('../middleware/auth');
+const { getActiveStorageRoot, getFallbackStorageRoot } = require('../storagePool');
 
 const router = express.Router();
 
-const STORAGE_BASE = path.resolve(
-  process.env.STORAGE_ROOT || path.join(__dirname, '../../../storage/data'),
-);
+function resolveMediaPath(userId, storagePath) {
+  const primary = path.join(getActiveStorageRoot(), userId, storagePath);
+  if (fs.existsSync(primary)) return primary;
+  const fallback = path.join(getFallbackStorageRoot(), userId, storagePath);
+  if (fallback !== primary && fs.existsSync(fallback)) return fallback;
+  return primary;
+}
 
 function guessFileType(filename, mimeType) {
   const ext = path.extname(filename).toLowerCase();
@@ -90,7 +95,7 @@ router.get('/:id/stream', (req, res, next) => {
       return res.status(400).json({ error: 'Plik nie jest multimedium' });
     }
 
-    const absolutePath = path.join(STORAGE_BASE, user.id, row.storage_path);
+    const absolutePath = resolveMediaPath(user.id, row.storage_path);
     if (!fs.existsSync(absolutePath)) {
       return res.status(404).json({ error: 'Plik nie istnieje na dysku' });
     }

@@ -48,3 +48,4 @@ storage/data/*
 !storage/data/.gitkeep
 backend/storage/data/*
 !backend/storage/data/.gitkeep
+storage/disks/

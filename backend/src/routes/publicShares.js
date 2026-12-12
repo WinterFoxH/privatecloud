@@ -4,14 +4,11 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
-const argon2 = require('argon2');
 const { db } = require('../db');
+const { assertShareActive, assertShareAccessible } = require('../sharePolicy');
+const { getActiveStorageRoot, getFallbackStorageRoot } = require('../storagePool');
 
 const router = express.Router();
-
-const STORAGE_BASE = path.resolve(
-  process.env.STORAGE_ROOT || path.join(__dirname, '../../../storage/data'),
-);
 
 function guessKind(filename, mimeType) {
   const ext = path.extname(filename).toLowerCase();
@@ -35,48 +32,19 @@ function findShare(token) {
     .get(token);
 }
 
-async function assertShareAccessible(row, password) {
-  if (!row) {
-    const err = new Error('Link nie istnieje');
-    err.status = 404;
-    throw err;
-  }
-  if (new Date(row.expires_at).getTime() < Date.now()) {
-    const err = new Error('Link wygasł');
-    err.status = 410;
-    throw err;
-  }
-  if (row.password_hash) {
-    let ok = false;
-    if (password) {
-      try {
-        ok = await argon2.verify(row.password_hash, String(password));
-      } catch {
-        ok = false;
-      }
-    }
-    if (!ok) {
-      const err = new Error('Wymagane prawidłowe hasło');
-      err.status = 401;
-      throw err;
-    }
-  }
-}
-
 function absoluteFilePath(row) {
-  return path.join(STORAGE_BASE, row.file_owner_id, row.storage_path);
+  const primary = path.join(getActiveStorageRoot(), row.file_owner_id, row.storage_path);
+  if (fs.existsSync(primary)) return primary;
+  const fallback = path.join(getFallbackStorageRoot(), row.file_owner_id, row.storage_path);
+  if (fallback !== primary && fs.existsSync(fallback)) return fallback;
+  return primary;
 }
 
 // GET /s/:token — metadane
 router.get('/:token', (req, res, next) => {
   try {
     const row = findShare(req.params.token);
-    if (!row) {
-      return res.status(404).json({ error: 'Link nie istnieje' });
-    }
-    if (new Date(row.expires_at).getTime() < Date.now()) {
-      return res.status(410).json({ error: 'Link wygasł' });
-    }
+    assertShareActive(row);
 
     res.json({
       fileName: row.file_name,
@@ -88,6 +56,9 @@ router.get('/:token', (req, res, next) => {
       kind: guessKind(row.file_name, row.mime_type),
     });
   } catch (err) {
+    if (err.status === 404 || err.status === 410) {
+      return res.status(err.status).json({ error: err.message });
+    }
     next(err);
   }
 });

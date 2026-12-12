@@ -2,17 +2,12 @@
  * Udostępnianie linkami — Faza 6 / F6 (UC-SHR).
  */
 const express = require('express');
-const path = require('path');
-const fs = require('fs');
 const crypto = require('crypto');
 const argon2 = require('argon2');
 const { db, ARGON2_OPTS } = require('../db');
+const { generateShareToken, shareUrl } = require('../sharePolicy');
 
 const router = express.Router();
-
-const STORAGE_BASE = path.resolve(
-  process.env.STORAGE_ROOT || path.join(__dirname, '../../../storage/data'),
-);
 
 const PUBLIC_BASE = process.env.PUBLIC_BASE_URL || 'http://localhost:5173';
 
@@ -20,7 +15,7 @@ function shareToJson(row, fileName) {
   return {
     id: row.id,
     fileName: fileName || row.file_name || 'plik',
-    url: `${PUBLIC_BASE.replace(/\/$/, '')}/s/${row.token}`,
+    url: shareUrl(PUBLIC_BASE, row.token),
     password: row.password_hash ? '***' : undefined,
     hasPassword: Boolean(row.password_hash),
     expiresAt: row.expires_at.slice(0, 10),
@@ -66,7 +61,7 @@ router.post('/', async (req, res, next) => {
     const days = Number(expiresInDays) > 0 ? Number(expiresInDays) : 7;
     const expires = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
     const id = crypto.randomUUID();
-    const token = crypto.randomBytes(16).toString('hex');
+    const token = generateShareToken();
     const passwordHash = password
       ? await argon2.hash(String(password), ARGON2_OPTS)
       : null;

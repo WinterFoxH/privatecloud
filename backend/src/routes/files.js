@@ -7,29 +7,41 @@ const path = require('path');
 const fs = require('fs');
 const { v4: uuidv4 } = require('uuid');
 const { db, findUserByEmail } = require('../db');
+const { guessFileType, filterAndSortFiles } = require('../fileQuery');
+const { getActiveStorageRoot, getFallbackStorageRoot } = require('../storagePool');
+const { indexFileRecord } = require('../aiAssistant');
 
 const router = express.Router();
 
-const STORAGE_BASE = path.resolve(
-  process.env.STORAGE_ROOT || path.join(__dirname, '../../../storage/data'),
-);
-
 function getUserStorageRoot(userId) {
-  const dir = path.join(STORAGE_BASE, userId);
+  const dir = path.join(getActiveStorageRoot(), userId);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
   return dir;
 }
 
+function resolveExistingFilePath(userId, storagePath) {
+  const primary = path.join(getActiveStorageRoot(), userId, storagePath);
+  if (fs.existsSync(primary)) return primary;
+
+  const fallback = path.join(getFallbackStorageRoot(), userId, storagePath);
+  if (fallback !== primary && fs.existsSync(fallback)) return fallback;
+
+  return primary;
+}
+
 function migrateLegacyStorage() {
-  const legacyDir = path.join(STORAGE_BASE, 'default');
+  const legacyDir = path.join(getFallbackStorageRoot(), 'default');
   if (!fs.existsSync(legacyDir)) return;
 
   const jan = findUserByEmail('jan@dom.local');
   if (!jan) return;
 
-  const userDir = getUserStorageRoot(jan.id);
+  const userDir = path.join(getFallbackStorageRoot(), jan.id);
+  if (!fs.existsSync(userDir)) {
+    fs.mkdirSync(userDir, { recursive: true });
+  }
   let moved = 0;
 
   for (const file of fs.readdirSync(legacyDir)) {
@@ -60,21 +72,12 @@ function sanitizeFilename(name) {
   return base.replace(/[^\w.\-() ]+/g, '_') || 'unnamed';
 }
 
-function guessFileType(filename, mimeType) {
-  const ext = path.extname(filename).toLowerCase();
-  if (['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg'].includes(ext)) return 'image';
-  if (['.mp4', '.webm', '.mkv', '.avi', '.mov'].includes(ext)) return 'video';
-  if (['.zip', '.rar', '.7z', '.tar', '.gz'].includes(ext)) return 'archive';
-  if (mimeType && mimeType.startsWith('image/')) return 'image';
-  if (mimeType && mimeType.startsWith('video/')) return 'video';
-  return 'document';
-}
-
 function rowToJson(row) {
   return {
     id: row.id,
     name: row.name,
     type: guessFileType(row.name, row.mime_type),
+    mimeType: row.mime_type || 'application/octet-stream',
     sizeBytes: row.size_bytes,
     modifiedAt: row.updated_at,
     synced: row.synced === 1,
@@ -92,7 +95,8 @@ router.get('/', (req, res, next) => {
         ORDER BY updated_at DESC
       `)
       .all(req.user.id);
-    const files = rows.map(rowToJson);
+    const matched = filterAndSortFiles(rows, req.query);
+    const files = matched.map(rowToJson);
     res.json({ files, total: files.length });
   } catch (err) {
     next(err);
@@ -124,6 +128,11 @@ router.post('/upload', upload.single('file'), (req, res, next) => {
     `).run(id, userId, safeName, mimeType, req.file.size, storagePath, now, now);
 
     const row = db.prepare('SELECT * FROM files WHERE id = ?').get(id);
+    setImmediate(() => {
+      indexFileRecord(db, row, { useLlm: false }).catch((indexErr) => {
+        console.warn('[ai] Błąd lokalnego indeksowania po uploadzie:', indexErr.message);
+      });
+    });
     res.status(201).json({ file: rowToJson(row) });
   } catch (err) {
     next(err);
@@ -139,7 +148,7 @@ router.get('/:id/download', (req, res, next) => {
       return res.status(404).json({ error: 'Plik nie istnieje' });
     }
 
-    const absolutePath = path.join(getUserStorageRoot(req.user.id), row.storage_path);
+    const absolutePath = resolveExistingFilePath(req.user.id, row.storage_path);
     if (!fs.existsSync(absolutePath)) {
       return res.status(404).json({ error: 'Plik nie istnieje na dysku' });
     }
@@ -159,11 +168,12 @@ router.delete('/:id', (req, res, next) => {
       return res.status(404).json({ error: 'Plik nie istnieje' });
     }
 
-    const absolutePath = path.join(getUserStorageRoot(req.user.id), row.storage_path);
+    const absolutePath = resolveExistingFilePath(req.user.id, row.storage_path);
     if (fs.existsSync(absolutePath)) {
       fs.unlinkSync(absolutePath);
     }
 
+    db.prepare('DELETE FROM file_ai_index WHERE file_id = ? AND user_id = ?').run(req.params.id, req.user.id);
     db.prepare('DELETE FROM files WHERE id = ? AND user_id = ?').run(req.params.id, req.user.id);
     res.json({ message: 'Plik usunięty', id: req.params.id });
   } catch (err) {

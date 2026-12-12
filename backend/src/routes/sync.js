@@ -1,12 +1,15 @@
 /**
- * Synchronizacja — Faza 6 / F2 (UC-SYNC).
- * Worker in-process (bez Redis) — wystarczy na demo dyplomowe.
+ * Synchronizacja urządzeń (UC-SYNC).
+ * Zadania i ich postęp są raportowane wyłącznie przez rzeczywistych klientów
+ * (np. aplikację mobilną PrivateCloud Android).
  */
 const express = require('express');
 const crypto = require('crypto');
 const { db } = require('../db');
 
 const router = express.Router();
+
+const ALLOWED_STATUSES = new Set(['running', 'paused', 'idle', 'error']);
 
 function rowToJson(row) {
   return {
@@ -23,7 +26,7 @@ function rowToJson(row) {
 router.get('/jobs', (req, res, next) => {
   try {
     const rows = db
-      .prepare(`SELECT * FROM sync_jobs WHERE user_id = ? ORDER BY created_at DESC`)
+      .prepare('SELECT * FROM sync_jobs WHERE user_id = ? ORDER BY created_at DESC')
       .all(req.user.id);
     res.json({ jobs: rows.map(rowToJson), total: rows.length });
   } catch (err) {
@@ -34,15 +37,25 @@ router.get('/jobs', (req, res, next) => {
 // POST /api/sync/jobs — { device?, filesQueued? }
 router.post('/jobs', (req, res, next) => {
   try {
-    const device = (req.body && req.body.device) || `Urządzenie ${new Date().toLocaleTimeString('pl-PL')}`;
-    const filesQueued = Number(req.body?.filesQueued) > 0 ? Number(req.body.filesQueued) : 8;
+    const rawDevice = req.body && typeof req.body.device === 'string' ? req.body.device.trim() : '';
+    const device = rawDevice || `Urządzenie ${new Date().toLocaleTimeString('pl-PL')}`;
+
+    let filesQueued = 0;
+    if (req.body && req.body.filesQueued !== undefined) {
+      const parsed = Number(req.body.filesQueued);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return res.status(400).json({ error: 'Nieprawidłowa liczba plików w kolejce' });
+      }
+      filesQueued = Math.floor(parsed);
+    }
+
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
 
     db.prepare(`
       INSERT INTO sync_jobs (id, user_id, device, status, progress, files_queued, last_sync, created_at, updated_at)
       VALUES (?, ?, ?, 'running', 0, ?, ?, ?, ?)
-    `).run(id, req.user.id, String(device).slice(0, 80), filesQueued, now, now, now);
+    `).run(id, req.user.id, device.slice(0, 80), filesQueued, now, now, now);
 
     const row = db.prepare('SELECT * FROM sync_jobs WHERE id = ?').get(id);
     res.status(201).json({ job: rowToJson(row) });
@@ -51,7 +64,7 @@ router.post('/jobs', (req, res, next) => {
   }
 });
 
-// PATCH /api/sync/jobs/:id — { status: 'paused' | 'running' }
+// PATCH /api/sync/jobs/:id — { status?, progress?, filesQueued? }
 router.patch('/jobs/:id', (req, res, next) => {
   try {
     const row = db
@@ -61,28 +74,51 @@ router.patch('/jobs/:id', (req, res, next) => {
       return res.status(404).json({ error: 'Zadanie nie istnieje' });
     }
 
-    const { status } = req.body || {};
-    if (!['paused', 'running', 'idle'].includes(status)) {
-      return res.status(400).json({ error: 'Nieprawidłowy status' });
+    const body = req.body || {};
+    const hasStatus = body.status !== undefined;
+    const hasProgress = body.progress !== undefined;
+    const hasFilesQueued = body.filesQueued !== undefined;
+
+    if (!hasStatus && !hasProgress && !hasFilesQueued) {
+      return res.status(400).json({ error: 'Brak danych do aktualizacji' });
+    }
+
+    let status = row.status;
+    if (hasStatus) {
+      if (typeof body.status !== 'string' || !ALLOWED_STATUSES.has(body.status)) {
+        return res.status(400).json({ error: 'Nieprawidłowy status' });
+      }
+      status = body.status;
+    }
+
+    let progress = row.progress;
+    if (hasProgress) {
+      const parsed = Number(body.progress);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+        return res.status(400).json({ error: 'Postęp musi być liczbą z zakresu 0–100' });
+      }
+      progress = Math.round(parsed);
+    } else if (status === 'idle') {
+      progress = 100;
+    }
+
+    let filesQueued = row.files_queued;
+    if (hasFilesQueued) {
+      const parsed = Number(body.filesQueued);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return res.status(400).json({ error: 'Liczba plików w kolejce musi być >= 0' });
+      }
+      filesQueued = Math.floor(parsed);
+    } else if (status === 'idle') {
+      filesQueued = 0;
     }
 
     const now = new Date().toISOString();
-    let progress = row.progress;
-    let filesQueued = row.files_queued;
-    if (status === 'idle') {
-      progress = 100;
-      filesQueued = 0;
-    }
-    if (status === 'running' && (row.status === 'idle' || row.progress >= 100)) {
-      progress = 0;
-      filesQueued = Math.max(filesQueued, 5);
-    }
-
     db.prepare(`
       UPDATE sync_jobs
       SET status = ?, progress = ?, files_queued = ?, last_sync = ?, updated_at = ?
-      WHERE id = ?
-    `).run(status, progress, filesQueued, now, now, row.id);
+      WHERE id = ? AND user_id = ?
+    `).run(status, progress, filesQueued, now, now, row.id, req.user.id);
 
     const updated = db.prepare('SELECT * FROM sync_jobs WHERE id = ?').get(row.id);
     res.json({ job: rowToJson(updated) });
@@ -91,29 +127,19 @@ router.patch('/jobs/:id', (req, res, next) => {
   }
 });
 
-/**
- * Prosty worker: co 2s zwiększa progress zadań running.
- */
-function startSyncWorker() {
-  setInterval(() => {
-    try {
-      const running = db.prepare(`SELECT * FROM sync_jobs WHERE status = 'running'`).all();
-      const now = new Date().toISOString();
-      for (const job of running) {
-        const next = Math.min(100, job.progress + 5 + Math.floor(Math.random() * 8));
-        const filesLeft = next >= 100 ? 0 : Math.max(0, job.files_queued - 1);
-        const status = next >= 100 ? 'idle' : 'running';
-        db.prepare(`
-          UPDATE sync_jobs
-          SET progress = ?, files_queued = ?, status = ?, last_sync = ?, updated_at = ?
-          WHERE id = ?
-        `).run(next, filesLeft, status, now, now, job.id);
-      }
-    } catch (err) {
-      console.error('[sync-worker]', err.message);
+// DELETE /api/sync/jobs/:id — owner-scoped usunięcie wpisu zadania
+router.delete('/jobs/:id', (req, res, next) => {
+  try {
+    const info = db
+      .prepare('DELETE FROM sync_jobs WHERE id = ? AND user_id = ?')
+      .run(req.params.id, req.user.id);
+    if (info.changes === 0) {
+      return res.status(404).json({ error: 'Zadanie nie istnieje' });
     }
-  }, 2000);
-  console.log('[sync-worker] In-process worker uruchomiony (bez Redis)');
-}
+    res.json({ deleted: true, id: req.params.id });
+  } catch (err) {
+    next(err);
+  }
+});
 
-module.exports = { router, startSyncWorker };
+module.exports = { router };

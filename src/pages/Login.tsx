@@ -7,8 +7,8 @@ import { ApiError } from '../api/client';
 export function Login() {
   const { login, user, loading } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState('jan@dom.local');
-  const [password, setPassword] = useState('demo1234');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -40,7 +40,7 @@ export function Login() {
         <div className="login-header">
           <Cloud size={40} />
           <h1>PrivateCloud</h1>
-          <p>Logowanie — Faza 3 (JWT + API)</p>
+          <p>Zaloguj się do swojej chmury prywatnej</p>
         </div>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="login-form">
@@ -52,7 +52,7 @@ export function Login() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="jan@dom.local"
+                placeholder="uzytkownik@domena.local"
                 required
               />
             </div>
@@ -78,10 +78,6 @@ export function Login() {
             {submitting ? 'Logowanie…' : 'Zaloguj się'}
           </button>
         </form>
-
-        <p className="login-hint">
-          Demo: jan@dom.local / demo1234 (user) lub admin@cloud.local / admin1234 (admin)
-        </p>
       </div>
     </div>
   );
